@@ -82,7 +82,9 @@ public class SecurityConfig {
                                                 .hasAnyRole("BENEFICIARY", "VAULT_OWNER", "USER")
                                                 .requestMatchers(HttpMethod.GET, "/api/v1/plans")
                                                 .permitAll()
-                                                .requestMatchers("/api/v1/admin/**").hasAnyRole("ADMIN", "SYSTEM_ADMIN")
+                                                .requestMatchers(HttpMethod.POST, "/api/v1/payments/sepay-webhook", "/api/payments/sepay-webhook")
+                                                .permitAll()
+                                                .requestMatchers("/api/v1/admin/**", "/api/admin/**").hasAnyRole("ADMIN", "SYSTEM_ADMIN")
                                                 .anyRequest().authenticated())
                                 .exceptionHandling(exceptions -> exceptions.defaultAuthenticationEntryPointFor(
                                                 chatbotAuthenticationEntryPoint,

@@ -13,6 +13,7 @@ import com.legacyvault.repository.AssetAssignmentRepository;
 import com.legacyvault.repository.AssetRepository;
 import com.legacyvault.repository.AssignmentBeneficiaryRepository;
 import com.legacyvault.repository.ContactRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,21 +29,39 @@ public class AssignmentService {
     private final AssignmentBeneficiaryRepository beneficiaryRepository;
     private final AssetRepository assetRepository;
     private final ContactRepository contactRepository;
+    private final PlanEntitlementService planEntitlementService;
 
     public AssignmentService(AssetAssignmentRepository assignmentRepository,
                              AssignmentBeneficiaryRepository beneficiaryRepository,
                              AssetRepository assetRepository,
                              ContactRepository contactRepository) {
+        this(assignmentRepository, beneficiaryRepository, assetRepository, contactRepository, null);
+    }
+
+    @Autowired
+    public AssignmentService(AssetAssignmentRepository assignmentRepository,
+                             AssignmentBeneficiaryRepository beneficiaryRepository,
+                             AssetRepository assetRepository,
+                             ContactRepository contactRepository,
+                             PlanEntitlementService planEntitlementService) {
         this.assignmentRepository = assignmentRepository;
         this.beneficiaryRepository = beneficiaryRepository;
         this.assetRepository = assetRepository;
         this.contactRepository = contactRepository;
+        this.planEntitlementService = planEntitlementService;
+    }
+
+    private void requirePaidAccess(String ownerId) {
+        if (planEntitlementService != null) {
+            planEntitlementService.requirePaidPlanForAssignments(ownerId);
+        }
     }
 
     public Map<String, Object> validateAssignment(String ownerId, CreateAssignmentRequest request) {
         if (ownerId == null || ownerId.trim().isEmpty()) {
             throw new IllegalArgumentException("Owner ID is required");
         }
+        requirePaidAccess(ownerId);
 
         List<String> distinctBeneficiaryIds = extractDistinctBeneficiaryIds(request.getBeneficiaryContactIds());
         if (distinctBeneficiaryIds.isEmpty()) {
@@ -229,6 +248,7 @@ public class AssignmentService {
         if (ownerId == null || ownerId.trim().isEmpty()) {
             throw new IllegalArgumentException("Owner ID is required");
         }
+        requirePaidAccess(ownerId);
         if (assetId == null || assetId.trim().isEmpty()) {
             throw new IllegalArgumentException("Asset ID is required");
         }
@@ -322,6 +342,7 @@ public class AssignmentService {
         if (ownerId == null || ownerId.trim().isEmpty()) {
             throw new IllegalArgumentException("Owner ID is required");
         }
+        requirePaidAccess(ownerId);
         if (assetId == null || assetId.trim().isEmpty()) {
             throw new IllegalArgumentException("Asset ID is required");
         }

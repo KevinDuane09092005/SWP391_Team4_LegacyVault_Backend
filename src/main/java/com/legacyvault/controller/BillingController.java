@@ -3,23 +3,27 @@ package com.legacyvault.controller;
 import com.legacyvault.dto.AddPaymentMethodRequest;
 import com.legacyvault.dto.CheckoutRequest;
 import com.legacyvault.dto.CheckoutResponse;
+import com.legacyvault.dto.CreatePaymentOrderRequest;
 import com.legacyvault.dto.PaymentMethodResponse;
+import com.legacyvault.dto.PaymentOrderResponse;
 import com.legacyvault.dto.PaymentTransactionListResponse;
 import com.legacyvault.dto.SubscriptionResponse;
 import com.legacyvault.dto.UpdateAutoRenewRequest;
 import com.legacyvault.dto.UpdatePaymentMethodRequest;
 import com.legacyvault.service.BillingException;
 import com.legacyvault.service.BillingService;
+import com.legacyvault.service.SepayPaymentService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -33,9 +37,16 @@ import java.util.List;
 public class BillingController {
 
     private final BillingService billingService;
+    private final SepayPaymentService sepayPaymentService;
 
     public BillingController(BillingService billingService) {
+        this(billingService, null);
+    }
+
+    @Autowired
+    public BillingController(BillingService billingService, SepayPaymentService sepayPaymentService) {
         this.billingService = billingService;
+        this.sepayPaymentService = sepayPaymentService;
     }
 
     @GetMapping("/subscription")
@@ -79,6 +90,25 @@ public class BillingController {
         return billingService.checkout(ownerId(authentication), request);
     }
 
+    @PostMapping("/orders")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PaymentOrderResponse createPaymentOrder(Authentication authentication,
+                                                   @Valid @RequestBody CreatePaymentOrderRequest request) {
+        return requireSepayService().createOrder(ownerId(authentication), request);
+    }
+
+    @GetMapping("/orders/{orderId}/payment-status")
+    public PaymentOrderResponse getPaymentOrderStatus(Authentication authentication,
+                                                      @PathVariable String orderId) {
+        return requireSepayService().getOrderStatus(ownerId(authentication), orderId);
+    }
+
+    @PostMapping("/orders/{orderId}/cancel")
+    public PaymentOrderResponse cancelPaymentOrder(Authentication authentication,
+                                                   @PathVariable String orderId) {
+        return requireSepayService().cancelOrder(ownerId(authentication), orderId);
+    }
+
     @PostMapping("/subscription/cancel")
     public SubscriptionResponse cancelSubscription(Authentication authentication) {
         return billingService.cancelSubscription(ownerId(authentication));
@@ -100,6 +130,13 @@ public class BillingController {
                                                             @RequestParam(defaultValue = "0") int page,
                                                             @RequestParam(defaultValue = "20") int size) {
         return billingService.listTransactions(ownerId(authentication), page, size);
+    }
+
+    private SepayPaymentService requireSepayService() {
+        if (sepayPaymentService == null) {
+            throw BillingException.badRequest("SEPAY_UNAVAILABLE", "SePay payment service is not available.");
+        }
+        return sepayPaymentService;
     }
 
     private String ownerId(Authentication authentication) {

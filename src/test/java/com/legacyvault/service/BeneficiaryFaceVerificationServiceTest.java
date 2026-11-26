@@ -250,4 +250,67 @@ class BeneficiaryFaceVerificationServiceTest {
         var checkSession = service.createAccessSession("CASE-2", userId);
         assertNotNull(checkSession.sessionId());
     }
+
+    @Test
+    void designatedBeneficiaryCanEnrollOnceFromDashboardBeforeAnyClaimAndCannotOverwrite() {
+        String userId = "user-bene-dashboard";
+        String contactId = "contact-bene-dashboard";
+        String email = "designated.bene@example.com";
+
+        UserRepository mockUserRepo = mock(UserRepository.class);
+        ContactRepository mockContactRepo = mock(ContactRepository.class);
+        ReflectionTestUtils.setField(service, "userRepository", mockUserRepo);
+        ReflectionTestUtils.setField(service, "contactRepository", mockContactRepo);
+
+        User user = new User();
+        user.setId(userId);
+        user.setEmail(email);
+
+        Contact designatedContact = new Contact(
+                "owner-uuid-99", "Designated Beneficiary", "Sibling", email, null, true, false, "verified");
+        designatedContact.setContactId(contactId);
+
+        when(mockContactRepo.findById(userId)).thenReturn(Optional.empty());
+        when(mockUserRepo.findById(userId)).thenReturn(Optional.of(user));
+        when(mockContactRepo.findByEmailIgnoreCaseAndStatus(email, "verified"))
+                .thenReturn(List.of(designatedContact));
+        when(enrollmentRepository.findByBeneficiaryContactId(contactId)).thenReturn(Optional.empty());
+        when(mockContactRepo.findById(contactId)).thenReturn(Optional.of(designatedContact));
+        when(mockContactRepo.findByEmail(email)).thenReturn(List.of(designatedContact));
+        when(claimSessionRepository.findByBeneficiaryContactIdAndTokenStatus(contactId, "ACTIVE"))
+                .thenReturn(Collections.emptyList());
+
+        var initialStatus = service.getEnrollmentStatus(userId);
+        assertFalse(initialStatus.enrolled());
+
+        var enrolledStatus = service.enroll(
+                userId, new BeneficiaryFaceEnrollmentRequest(true, embedding(0.3)));
+        assertTrue(enrolledStatus.enrolled());
+        verify(enrollmentRepository).save(argThat(saved -> contactId.equals(saved.getBeneficiaryContactId())));
+
+        BeneficiaryFaceEnrollment savedProfile = new BeneficiaryFaceEnrollment(
+                contactId,
+                new FaceEmbeddingEncryptionService(TEST_KEY).encrypt(toPrimitive(embedding(0.3))),
+                "human-3.3.6-face-description-v1",
+                LocalDateTime.now());
+        when(enrollmentRepository.findByBeneficiaryContactId(contactId)).thenReturn(Optional.of(savedProfile));
+
+        ResponseStatusException conflict = assertThrows(ResponseStatusException.class, () ->
+                service.enroll(userId, new BeneficiaryFaceEnrollmentRequest(true, embedding(0.4))));
+        assertEquals(409, conflict.getStatusCode().value());
+
+        String nonBeneficiaryUserId = "owner-only-user";
+        User ownerOnlyUser = new User();
+        ownerOnlyUser.setId(nonBeneficiaryUserId);
+        ownerOnlyUser.setEmail("owner.only@example.com");
+        when(mockContactRepo.findById(nonBeneficiaryUserId)).thenReturn(Optional.empty());
+        when(mockUserRepo.findById(nonBeneficiaryUserId)).thenReturn(Optional.of(ownerOnlyUser));
+        when(mockContactRepo.findByEmailIgnoreCaseAndStatus("owner.only@example.com", "verified"))
+                .thenReturn(Collections.emptyList());
+        when(mockContactRepo.findByEmail("owner.only@example.com")).thenReturn(Collections.emptyList());
+
+        ResponseStatusException forbidden = assertThrows(ResponseStatusException.class, () ->
+                service.enroll(nonBeneficiaryUserId, new BeneficiaryFaceEnrollmentRequest(true, embedding(0.3))));
+        assertEquals(403, forbidden.getStatusCode().value());
+    }
 }

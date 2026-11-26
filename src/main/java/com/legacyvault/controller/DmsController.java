@@ -4,8 +4,10 @@ import com.legacyvault.dto.CheckInLogDto;
 import com.legacyvault.dto.CheckInResponse;
 import com.legacyvault.dto.DmsConfigRequest;
 import com.legacyvault.dto.DmsStatusResponse;
+import com.legacyvault.exception.PlanUpgradeRequiredException;
 import com.legacyvault.service.DmsService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -46,6 +48,11 @@ public class DmsController {
                     "message", "Dead Man's Switch configuration saved successfully",
                     "config", response
             ));
+        } catch (PlanUpgradeRequiredException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "code", e.getCode(),
+                    "error", e.getMessage()
+            ));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -57,6 +64,11 @@ public class DmsController {
             String ownerId = getAuthenticatedUserId(authentication);
             CheckInResponse response = dmsService.checkIn(ownerId, "MANUAL_DASHBOARD");
             return ResponseEntity.ok(response);
+        } catch (PlanUpgradeRequiredException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "code", e.getCode(),
+                    "error", e.getMessage()
+            ));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -68,6 +80,11 @@ public class DmsController {
             String ownerId = getAuthenticatedUserId(authentication);
             CheckInResponse response = dmsService.emergencyCheckIn(ownerId);
             return ResponseEntity.ok(response);
+        } catch (PlanUpgradeRequiredException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "code", e.getCode(),
+                    "error", e.getMessage()
+            ));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }

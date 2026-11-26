@@ -26,4 +26,13 @@ public interface EmailService {
      */
     void sendVerificationRejectedToExecutor(String executorEmail, String executorName,
                                             String caseNumber, String reason, String reasonCode);
+
+    default void sendSubscriptionRenewalReminderEmail(String toEmail, String ownerName,
+                                                      String planDisplayName, long secondsRemaining,
+                                                      java.time.LocalDateTime expiresAt) {
+    }
+
+    default void sendSubscriptionExpiredToFreeEmail(String toEmail, String ownerName,
+                                                    String expiredPlanDisplayName) {
+    }
 }

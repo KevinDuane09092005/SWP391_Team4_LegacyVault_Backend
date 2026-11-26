@@ -96,10 +96,7 @@ public class BeneficiaryFaceVerificationService {
     @Transactional
     public BeneficiaryFaceEnrollmentStatusResponse getEnrollmentStatus(
             String beneficiaryContactId, String caseReference) {
-        BeneficiaryClaimSession claim = resolveClaimForEnrollment(caseReference, beneficiaryContactId);
-        String resolvedContactId = claim.getBeneficiaryContactId() != null
-                ? claim.getBeneficiaryContactId()
-                : beneficiaryContactId;
+        String resolvedContactId = resolveBeneficiaryContactIdForEnrollment(caseReference, beneficiaryContactId);
         return findOrSyncEnrollmentProfile(resolvedContactId, beneficiaryContactId)
                 .map(profile -> new BeneficiaryFaceEnrollmentStatusResponse(true, profile.getConsentedAt()))
                 .orElseGet(() -> new BeneficiaryFaceEnrollmentStatusResponse(false, null));
@@ -114,25 +111,21 @@ public class BeneficiaryFaceVerificationService {
     @Transactional
     public BeneficiaryFaceEnrollmentStatusResponse enroll(
             String beneficiaryContactId, BeneficiaryFaceEnrollmentRequest request, String caseReference) {
-        BeneficiaryClaimSession claim = resolveClaimForEnrollment(caseReference, beneficiaryContactId);
-        String resolvedContactId = claim.getBeneficiaryContactId() != null
-                ? claim.getBeneficiaryContactId()
-                : beneficiaryContactId;
+        String resolvedContactId = resolveBeneficiaryContactIdForEnrollment(caseReference, beneficiaryContactId);
         if (!request.consent()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Consent is required before saving a face reference");
+        }
+        if (findOrSyncEnrollmentProfile(resolvedContactId, beneficiaryContactId).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Face reference is already enrolled for this beneficiary");
         }
 
         double[] embedding = validateAndConvertEmbedding(request.embedding());
         byte[] encrypted = encryptionService.encrypt(embedding);
         LocalDateTime now = LocalDateTime.now();
-        BeneficiaryFaceEnrollment profile = enrollmentRepository
-                .findByBeneficiaryContactId(resolvedContactId)
-                .orElseGet(() -> new BeneficiaryFaceEnrollment(
-                        resolvedContactId, encrypted, EMBEDDING_VERSION, now));
-        profile.setEncryptedEmbedding(encrypted);
-        profile.setEmbeddingVersion(EMBEDDING_VERSION);
-        profile.setConsentedAt(now);
+        BeneficiaryFaceEnrollment profile = new BeneficiaryFaceEnrollment(
+                resolvedContactId, encrypted, EMBEDDING_VERSION, now);
         enrollmentRepository.save(profile);
 
         resetActiveClaimStatuses(resolvedContactId);
@@ -146,10 +139,7 @@ public class BeneficiaryFaceVerificationService {
 
     @Transactional
     public void deleteEnrollment(String beneficiaryContactId, String caseReference) {
-        BeneficiaryClaimSession claim = resolveClaimForEnrollment(caseReference, beneficiaryContactId);
-        String resolvedContactId = claim.getBeneficiaryContactId() != null
-                ? claim.getBeneficiaryContactId()
-                : beneficiaryContactId;
+        String resolvedContactId = resolveBeneficiaryContactIdForEnrollment(caseReference, beneficiaryContactId);
         enrollmentRepository.deleteByBeneficiaryContactId(resolvedContactId);
         resetActiveClaimStatuses(resolvedContactId);
     }
@@ -256,11 +246,95 @@ public class BeneficiaryFaceVerificationService {
                 true);
     }
 
-    private BeneficiaryClaimSession resolveClaimForEnrollment(String caseReference, String beneficiaryContactId) {
+    private String resolveBeneficiaryContactIdForEnrollment(String caseReference, String principalId) {
         if (caseReference != null && !caseReference.isBlank()) {
-            return requireActiveClaim(caseReference, beneficiaryContactId);
+            String resolvedForCase = resolveBeneficiaryContactId(caseReference, principalId);
+            if (resolvedForCase != null && !resolvedForCase.equals(principalId)) {
+                return resolvedForCase;
+            }
+            Optional<String> designatedForUser = findDesignatedBeneficiaryContactId(principalId);
+            if (designatedForUser.isPresent()) {
+                return designatedForUser.get();
+            }
+            BeneficiaryClaimSession claim = requireActiveClaim(caseReference, principalId);
+            return claim.getBeneficiaryContactId() != null && !claim.getBeneficiaryContactId().isBlank()
+                    ? claim.getBeneficiaryContactId()
+                    : principalId;
         }
-        return requireLatestActiveClaim(beneficiaryContactId);
+
+        Optional<String> designatedContactId = findDesignatedBeneficiaryContactId(principalId);
+        if (designatedContactId.isPresent()) {
+            return designatedContactId.get();
+        }
+
+        if (userRepository != null && principalId != null && !principalId.isBlank()
+                && userRepository.findById(principalId).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Face enrollment is only available for designated beneficiaries");
+        }
+
+        BeneficiaryClaimSession claim = requireLatestActiveClaim(principalId);
+        return claim.getBeneficiaryContactId() != null && !claim.getBeneficiaryContactId().isBlank()
+                ? claim.getBeneficiaryContactId()
+                : principalId;
+    }
+
+    private Optional<String> findDesignatedBeneficiaryContactId(String principalId) {
+        if (principalId == null || principalId.isBlank() || contactRepository == null) {
+            return Optional.empty();
+        }
+
+        Optional<Contact> directContact = contactRepository.findById(principalId)
+                .filter(c -> Boolean.TRUE.equals(c.getIsBeneficiary())
+                        && !"revoked".equalsIgnoreCase(c.getStatus())
+                        && !"declined".equalsIgnoreCase(c.getStatus()));
+        if (directContact.isPresent()) {
+            return directContact.map(Contact::getContactId);
+        }
+
+        if (userRepository == null) {
+            return Optional.empty();
+        }
+
+        Optional<User> optUser = userRepository.findById(principalId);
+        if (optUser.isEmpty() || optUser.get().getEmail() == null || optUser.get().getEmail().isBlank()) {
+            return Optional.empty();
+        }
+
+        User user = optUser.get();
+        String email = user.getEmail().trim();
+
+        List<Contact> verifiedLinks = contactRepository.findByEmailIgnoreCaseAndStatus(email, "verified");
+        if (verifiedLinks != null) {
+            Optional<String> verifiedMatch = verifiedLinks.stream()
+                    .filter(c -> Boolean.TRUE.equals(c.getIsBeneficiary())
+                            && c.getContactId() != null
+                            && !c.getContactId().isBlank()
+                            && (user.getId() == null || !user.getId().equals(c.getOwnerId())))
+                    .map(Contact::getContactId)
+                    .findFirst();
+            if (verifiedMatch.isPresent()) {
+                return verifiedMatch;
+            }
+        }
+
+        List<Contact> byEmail = contactRepository.findByEmail(email);
+        if (byEmail != null) {
+            return byEmail.stream()
+                    .filter(c -> Boolean.TRUE.equals(c.getIsBeneficiary())
+                            && !"revoked".equalsIgnoreCase(c.getStatus())
+                            && !"declined".equalsIgnoreCase(c.getStatus())
+                            && c.getContactId() != null
+                            && !c.getContactId().isBlank()
+                            && (user.getId() == null || !user.getId().equals(c.getOwnerId())))
+                    .sorted((a, b) -> Boolean.compare(
+                            "verified".equalsIgnoreCase(b.getStatus()),
+                            "verified".equalsIgnoreCase(a.getStatus())))
+                    .map(Contact::getContactId)
+                    .findFirst();
+        }
+
+        return Optional.empty();
     }
 
     private Optional<BeneficiaryFaceEnrollment> findOrSyncEnrollmentProfile(

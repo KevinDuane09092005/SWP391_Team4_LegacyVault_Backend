@@ -133,4 +133,14 @@ public class UserSubscription {
         this.autoRenew = false;
         this.gracePeriodEndsAt = null;
     }
+
+    public void downgradeToFree(LocalDateTime downgradedAt) {
+        this.planId = "free";
+        this.billingCycle = BillingCycle.MONTHLY;
+        this.status = SubscriptionStatus.ACTIVE;
+        this.startedAt = downgradedAt != null ? downgradedAt : LocalDateTime.now();
+        this.currentPeriodEndsAt = null;
+        this.gracePeriodEndsAt = null;
+        this.autoRenew = false;
+    }
 }

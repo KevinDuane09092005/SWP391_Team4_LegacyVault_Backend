@@ -26,26 +26,71 @@ public class DmsService {
     private final CheckInLogRepository checkInLogRepository;
     private final ContactRepository contactRepository;
     private final DmsSchedulerService dmsSchedulerService;
+    private final PlanEntitlementService planEntitlementService;
 
     public DmsService(DeadMansSwitchRepository dmsRepository,
                       CheckInLogRepository checkInLogRepository,
                       ContactRepository contactRepository) {
-        this(dmsRepository, checkInLogRepository, contactRepository, null);
+        this(dmsRepository, checkInLogRepository, contactRepository, null, null);
+    }
+
+    public DmsService(DeadMansSwitchRepository dmsRepository,
+                      CheckInLogRepository checkInLogRepository,
+                      ContactRepository contactRepository,
+                      DmsSchedulerService dmsSchedulerService) {
+        this(dmsRepository, checkInLogRepository, contactRepository, dmsSchedulerService, null);
     }
 
     @Autowired
     public DmsService(DeadMansSwitchRepository dmsRepository,
                       CheckInLogRepository checkInLogRepository,
                       ContactRepository contactRepository,
-                      DmsSchedulerService dmsSchedulerService) {
+                      DmsSchedulerService dmsSchedulerService,
+                      PlanEntitlementService planEntitlementService) {
         this.dmsRepository = dmsRepository;
         this.checkInLogRepository = checkInLogRepository;
         this.contactRepository = contactRepository;
         this.dmsSchedulerService = dmsSchedulerService;
+        this.planEntitlementService = planEntitlementService;
+    }
+
+    private boolean hasPaidAccess(String ownerId) {
+        return planEntitlementService == null || planEntitlementService.hasPaidPlanAccess(ownerId);
+    }
+
+    private void requirePaidAccess(String ownerId) {
+        if (planEntitlementService != null) {
+            planEntitlementService.requirePaidPlanForDms(ownerId);
+        }
     }
 
     @Transactional
     public DmsStatusResponse getDmsStatus(String ownerId) {
+        boolean paidAccess = hasPaidAccess(ownerId);
+        if (!paidAccess) {
+            DeadMansSwitch existing = dmsRepository.findByOwnerId(ownerId).orElse(null);
+            if (existing == null) {
+                DmsStatusResponse lockedEmpty = new DmsStatusResponse();
+                lockedEmpty.setOwnerId(ownerId);
+                lockedEmpty.setStatus("paused");
+                lockedEmpty.setCheckInIntervalSeconds(60);
+                lockedEmpty.setGracePeriodSeconds(60);
+                lockedEmpty.setCheckInIntervalDays(60);
+                lockedEmpty.setGracePeriodDays(60);
+                lockedEmpty.setSecondsRemaining(0);
+                lockedEmpty.setDaysRemaining(0);
+                lockedEmpty.setGracePeriodSecondsRemaining(0);
+                lockedEmpty.setGracePeriodDaysRemaining(0);
+                return lockedEmpty;
+            }
+            if (!"paused".equalsIgnoreCase(existing.getStatus())
+                    && !"triggered".equalsIgnoreCase(existing.getStatus())) {
+                existing.setStatus("paused");
+                existing = dmsRepository.save(existing);
+            }
+            return buildStatusResponse(existing);
+        }
+
         DeadMansSwitch dms = dmsRepository.findByOwnerId(ownerId)
                 .orElseGet(() -> {
                     DeadMansSwitch defaultDms = new DeadMansSwitch(ownerId, 60, 60);
@@ -71,6 +116,7 @@ public class DmsService {
 
     @Transactional
     public DmsStatusResponse saveOrUpdateConfig(String ownerId, DmsConfigRequest request) {
+        requirePaidAccess(ownerId);
         Integer interval = request.getCheckInIntervalSeconds();
         Integer grace = request.getGracePeriodSeconds();
 
@@ -92,7 +138,7 @@ public class DmsService {
         dms.setLastCheckInAt(now);
         dms.setNextCheckInAt(now.plusSeconds(interval));
 
-        if (!"triggered".equalsIgnoreCase(dms.getStatus()) && !"paused".equalsIgnoreCase(dms.getStatus())) {
+        if (!"triggered".equalsIgnoreCase(dms.getStatus())) {
             dms.setStatus("active");
         }
 
@@ -102,6 +148,7 @@ public class DmsService {
 
     @Transactional
     public CheckInResponse checkIn(String ownerId, String checkInType) {
+        requirePaidAccess(ownerId);
         DeadMansSwitch dms = dmsRepository.findByOwnerId(ownerId)
                 .orElseGet(() -> new DeadMansSwitch(ownerId, 60, 60));
 

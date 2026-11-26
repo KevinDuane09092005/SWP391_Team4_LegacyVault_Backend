@@ -62,3 +62,19 @@ legacyvault:
 dms:
   scheduler:
     cron: "0 * * ? * *" # Cú pháp Quartz Cron: chạy tự động mỗi 1 phút 1 lần (tại giây thứ 0 của mỗi phút)
+
+sepay:
+  webhook-api-key: ${SEPAY_WEBHOOK_API_KEY:lv_sepay_2026_secret_key}
+  bank-name: ${SEPAY_BANK_NAME:VietinBank}
+  account-number: ${SEPAY_ACCOUNT_NUMBER:109888879602}
+  account-name: ${SEPAY_ACCOUNT_NAME:LE LAM SINH}
+  payment-code-prefix: ${SEPAY_PAYMENT_CODE_PREFIX:LV}
+  order-expiry-minutes: ${SEPAY_ORDER_EXPIRY_MINUTES:15}
+  qr-base-url: ${SEPAY_QR_BASE_URL:https://qr.sepay.vn/img}
+  prices:
+    essentials-monthly-vnd: ${SEPAY_PRICE_ESSENTIALS_MONTHLY_VND:2000}
+    plus-yearly-vnd: ${SEPAY_PRICE_PLUS_YEARLY_VND:10000}
+  subscription:
+    essentials-duration-seconds: ${SEPAY_SUBSCRIPTION_ESSENTIALS_SECONDS:180}
+    plus-duration-seconds: ${SEPAY_SUBSCRIPTION_PLUS_SECONDS:300}
+    renewal-warning-seconds: ${SEPAY_SUBSCRIPTION_WARNING_SECONDS:90}

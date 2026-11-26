@@ -19,6 +19,7 @@ import com.legacyvault.entity.UserSubscription;
 import com.legacyvault.repository.PaymentMethodRepository;
 import com.legacyvault.repository.PaymentTransactionRepository;
 import com.legacyvault.repository.UserSubscriptionRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -42,18 +43,31 @@ public class BillingService {
     private final PlanCatalogService planCatalog;
     private final PaymentGateway paymentGateway;
     private final NotificationService notificationService;
+    private final SubscriptionLifecycleService subscriptionLifecycleService;
 
     public BillingService(PaymentMethodRepository paymentMethodRepository,
                           PaymentTransactionRepository transactionRepository,
                           UserSubscriptionRepository subscriptionRepository,
                           PlanCatalogService planCatalog, PaymentGateway paymentGateway,
                           NotificationService notificationService) {
+        this(paymentMethodRepository, transactionRepository, subscriptionRepository,
+                planCatalog, paymentGateway, notificationService, null);
+    }
+
+    @Autowired
+    public BillingService(PaymentMethodRepository paymentMethodRepository,
+                          PaymentTransactionRepository transactionRepository,
+                          UserSubscriptionRepository subscriptionRepository,
+                          PlanCatalogService planCatalog, PaymentGateway paymentGateway,
+                          NotificationService notificationService,
+                          SubscriptionLifecycleService subscriptionLifecycleService) {
         this.paymentMethodRepository = paymentMethodRepository;
         this.transactionRepository = transactionRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.planCatalog = planCatalog;
         this.paymentGateway = paymentGateway;
         this.notificationService = notificationService;
+        this.subscriptionLifecycleService = subscriptionLifecycleService;
     }
 
     @Transactional(readOnly = true)
@@ -130,6 +144,17 @@ public class BillingService {
         PlanResponse plan = planCatalog.requirePlan(request.planId());
         LocalDateTime now = LocalDateTime.now();
         if ("free".equals(plan.id())) {
+            UserSubscription existing = subscriptionRepository.findByUserId(userId).orElse(null);
+            if (existing != null && subscriptionLifecycleService != null && !existing.isAutoRenew()) {
+                existing = subscriptionLifecycleService.evaluateSubscription(existing, now);
+            }
+            if (existing != null
+                    && existing.getPlanId() != null
+                    && !"free".equalsIgnoreCase(existing.getPlanId().trim())
+                    && existing.getStatus() == SubscriptionStatus.ACTIVE
+                    && (existing.getCurrentPeriodEndsAt() == null || existing.getCurrentPeriodEndsAt().isAfter(now))) {
+                throw BillingException.conflict("Cannot switch back to the Free plan while your paid subscription is still active.");
+            }
             UserSubscription subscription = activateSubscription(userId, plan.id(), request.billingCycle(), now,
                     null, false);
             return new CheckoutResponse("FREE_PLAN_ACTIVATED", null, toSubscriptionResponse(subscription));
@@ -158,9 +183,15 @@ public class BillingService {
 
         UserSubscription subscription;
         if (charge.approved()) {
-            LocalDateTime periodEnd = request.billingCycle() == BillingCycle.YEARLY
-                    ? now.plusYears(1) : now.plusMonths(1);
-            subscription = activateSubscription(userId, plan.id(), request.billingCycle(), now, periodEnd, true);
+            if (subscriptionLifecycleService != null) {
+                subscription = subscriptionLifecycleService.activateOrStackPaidSubscription(userId, plan.id(), now);
+                subscription.enableAutoRenewal();
+                subscription = subscriptionRepository.save(subscription);
+            } else {
+                LocalDateTime periodEnd = request.billingCycle() == BillingCycle.YEARLY
+                        ? now.plusYears(1) : now.plusMonths(1);
+                subscription = activateSubscription(userId, plan.id(), request.billingCycle(), now, periodEnd, true);
+            }
             notificationService.createNotification(userId, "Subscription started",
                     "Your " + plan.id() + " subscription is active and set to renew "
                             + request.billingCycle().name().toLowerCase() + ".",
@@ -250,10 +281,13 @@ public class BillingService {
         for (UserSubscription subscription : dueSubscriptions) {
             if (subscription.isAutoRenew()) {
                 chargeRenewal(subscription, now);
+                subscriptionRepository.save(subscription);
+            } else if (subscriptionLifecycleService != null) {
+                subscriptionLifecycleService.evaluateSubscription(subscription, now);
             } else {
                 subscription.cancelAtPeriodEnd();
+                subscriptionRepository.save(subscription);
             }
-            subscriptionRepository.save(subscription);
         }
 
         List<UserSubscription> pastGraceSubscriptions = subscriptionRepository
@@ -304,8 +338,11 @@ public class BillingService {
         LocalDateTime now = LocalDateTime.now();
         if (subscription.getStatus() == SubscriptionStatus.ACTIVE
                 && subscription.getCurrentPeriodEndsAt() != null
-                && !subscription.getCurrentPeriodEndsAt().isAfter(now)) {
-            if (!subscription.isAutoRenew()) {
+                && !subscription.isAutoRenew()) {
+            if (subscriptionLifecycleService != null) {
+                return subscriptionLifecycleService.evaluateSubscription(subscription, now);
+            }
+            if (!subscription.getCurrentPeriodEndsAt().isAfter(now)) {
                 subscription.cancelAtPeriodEnd();
                 return subscriptionRepository.save(subscription);
             }

@@ -29,6 +29,7 @@ public class DmsSchedulerService {
     private final ContactRepository contactRepository;
     private final HandoverService handoverService;
     private final EmailService emailService;
+    private final PlanEntitlementService planEntitlementService;
     private final Set<String> graceWarningSentCycles = ConcurrentHashMap.newKeySet();
 
     public DmsSchedulerService(DeadMansSwitchRepository dmsRepository,
@@ -36,11 +37,22 @@ public class DmsSchedulerService {
                                ContactRepository contactRepository,
                                HandoverService handoverService,
                                EmailService emailService) {
+        this(dmsRepository, userRepository, contactRepository, handoverService, emailService, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DmsSchedulerService(DeadMansSwitchRepository dmsRepository,
+                               UserRepository userRepository,
+                               ContactRepository contactRepository,
+                               HandoverService handoverService,
+                               EmailService emailService,
+                               PlanEntitlementService planEntitlementService) {
         this.dmsRepository = dmsRepository;
         this.userRepository = userRepository;
         this.contactRepository = contactRepository;
         this.handoverService = handoverService;
         this.emailService = emailService;
+        this.planEntitlementService = planEntitlementService;
     }
 
     /**
@@ -62,6 +74,14 @@ public class DmsSchedulerService {
     @Transactional
     public void evaluateSingleDms(DeadMansSwitch dms, LocalDateTime now) {
         if ("paused".equalsIgnoreCase(dms.getStatus()) || "triggered".equalsIgnoreCase(dms.getStatus())) {
+            return;
+        }
+
+        // Automatically pause DMS countdown if the owner is currently on the Free plan
+        if (planEntitlementService != null && !planEntitlementService.hasPaidPlanAccess(dms.getOwnerId())) {
+            dms.setStatus("paused");
+            dmsRepository.save(dms);
+            logger.info("Paused DMS {} for owner {} because account is on Free plan.", dms.getDmsId(), dms.getOwnerId());
             return;
         }
 

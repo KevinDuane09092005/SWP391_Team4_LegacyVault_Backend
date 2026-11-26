@@ -69,3 +69,19 @@ legacyvault:
       api-key: ${OPENAI_API_KEY:}
       model: ${OPENAI_MODEL:gpt-6-luna}
       timeout: ${OPENAI_TIMEOUT:20s}
+
+sepay:
+  webhook-api-key: ${SEPAY_WEBHOOK_API_KEY}
+  bank-name: ${SEPAY_BANK_NAME:VietinBank}
+  account-number: ${SEPAY_ACCOUNT_NUMBER}
+  account-name: ${SEPAY_ACCOUNT_NAME:LEGACY VAULT}
+  payment-code-prefix: ${SEPAY_PAYMENT_CODE_PREFIX:LV}
+  order-expiry-minutes: ${SEPAY_ORDER_EXPIRY_MINUTES:15}
+  qr-base-url: ${SEPAY_QR_BASE_URL:https://qr.sepay.vn/img}
+  prices:
+    essentials-monthly-vnd: ${SEPAY_PRICE_ESSENTIALS_MONTHLY_VND:99000}
+    plus-yearly-vnd: ${SEPAY_PRICE_PLUS_YEARLY_VND:1990000}
+  subscription:
+    essentials-duration-seconds: ${SEPAY_SUBSCRIPTION_ESSENTIALS_SECONDS:2592000}
+    plus-duration-seconds: ${SEPAY_SUBSCRIPTION_PLUS_SECONDS:31536000}
+    renewal-warning-seconds: ${SEPAY_SUBSCRIPTION_WARNING_SECONDS:259200}

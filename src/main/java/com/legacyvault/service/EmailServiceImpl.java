@@ -434,4 +434,180 @@ public class EmailServiceImpl implements EmailService {
                     e.getMessage());
         }
     }
+
+    private String getFrontendBillingUrl() {
+        String base = (frontendBaseUrl != null && !frontendBaseUrl.isBlank()) ? frontendBaseUrl.trim() : "http://localhost:5173";
+        if (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + "/dashboard/owner/billing";
+    }
+
+    private String formatDurationRemaining(long seconds) {
+        long safe = Math.max(1, seconds);
+        if (safe < 60) {
+            return safe + " giây";
+        }
+        if (safe < 3600) {
+            long mins = safe / 60;
+            long secs = safe % 60;
+            return secs > 0 ? (mins + " phút " + secs + " giây") : (mins + " phút");
+        }
+        long days = safe / 86400;
+        if (days > 0) {
+            return days + " ngày";
+        }
+        long hours = safe / 3600;
+        return hours + " giờ";
+    }
+
+    @Async
+    @Override
+    public void sendSubscriptionRenewalReminderEmail(String toEmail, String ownerName,
+                                                     String planDisplayName, long secondsRemaining,
+                                                     java.time.LocalDateTime expiresAt) {
+        if (toEmail == null || toEmail.isBlank()) {
+            return;
+        }
+        String safeOwner = (ownerName != null && !ownerName.isBlank()) ? ownerName : "Quý khách";
+        String safePlan = (planDisplayName != null && !planDisplayName.isBlank()) ? planDisplayName : "Essentials";
+        String remainingText = formatDurationRemaining(secondsRemaining);
+        String billingUrl = getFrontendBillingUrl();
+        String expiresFormatted = expiresAt != null
+                ? expiresAt.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy"))
+                : "sắp tới";
+
+        String subject = "[LegacyVault] Nhắc nhở: Gói " + safePlan + " sắp hết hạn (" + remainingText + " nữa)";
+        String plainText = "Xin chào " + safeOwner + ",\n\n"
+                + "Gói dịch vụ " + safePlan + " trên hệ thống LegacyVault của bạn sẽ hết hạn sau khoảng "
+                + remainingText + " (lúc " + expiresFormatted + ").\n\n"
+                + "Để tiếp tục duy trì hoạt động của tính năng Phân bổ di sản (Assignments) và Công tắc sinh tử (Dead Man's Switch), "
+                + "vui lòng truy cập trang Thanh toán để gia hạn ngay (thời gian mua thêm sẽ được cộng dồn trực tiếp vào thời hạn còn lại):\n"
+                + billingUrl + "\n\n"
+                + "Nếu bạn không gia hạn, khi hết thời gian gói sẽ tự động chuyển về gói Miễn phí (Free) và dữ liệu của bạn vẫn được bảo lưu an toàn.\n\n"
+                + "Trân trọng,\n"
+                + "Đội ngũ LegacyVault";
+
+        try {
+            MimeMessage mimeMessage = mailSender.createMimeMessage();
+            if (mimeMessage == null) {
+                SimpleMailMessage message = new SimpleMailMessage();
+                message.setFrom(fromEmail);
+                message.setTo(toEmail);
+                message.setSubject(subject);
+                message.setText(plainText);
+                mailSender.send(message);
+                logger.info("Đã gửi email nhắc gia hạn gói {} tới: {}", safePlan, toEmail);
+                return;
+            }
+
+            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+            helper.setFrom(fromEmail != null ? fromEmail : "noreply@legacyvault.com");
+            helper.setTo(toEmail);
+            helper.setSubject(subject);
+
+            String html = """
+                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #0f172a; color: #f8fafc; border-radius: 12px; overflow: hidden; border: 1px solid #1e293b;">
+                      <div style="background: #f59e0b; padding: 20px 28px; color: #0f172a;">
+                        <h2 style="margin: 0; font-size: 20px;">LegacyVault — Gói %s sắp hết hạn</h2>
+                      </div>
+                      <div style="padding: 28px;">
+                        <p style="font-size: 16px; line-height: 1.6; margin-top: 0;">Xin chào <strong>%s</strong>,</p>
+                        <p style="font-size: 15px; line-height: 1.6; color: #cbd5e1;">
+                          Gói dịch vụ <strong>%s</strong> của bạn sẽ kết thúc sau khoảng <strong>%s</strong> (vào lúc <strong>%s</strong>).
+                        </p>
+                        <p style="font-size: 15px; line-height: 1.6; color: #cbd5e1;">
+                          Để không bị gián đoạn tính năng <strong>Assignments</strong> và <strong>Dead Man's Switch</strong>, bạn có thể nhấn nút bên dưới để gia hạn hoặc nâng cấp gói. Mọi thời gian mua thêm đều được <strong>cộng dồn trực tiếp</strong> vào thời hạn còn lại của bạn.
+                        </p>
+                        <div style="margin: 28px 0; text-align: center;">
+                          <a href="%s" style="display: inline-block; background: #10b981; color: #0f172a; font-weight: 700; text-decoration: none; padding: 13px 26px; border-radius: 8px; font-size: 15px;">
+                            Gia hạn gói ngay trên LegacyVault
+                          </a>
+                        </div>
+                        <p style="font-size: 13px; color: #94a3b8; line-height: 1.55;">
+                          Lưu ý: Nếu không gia hạn, khi hết thời gian tài khoản sẽ tự động chuyển về gói <strong>Miễn phí (Free)</strong> (toàn bộ tài sản số và cấu hình bàn giao đã tạo vẫn được bảo lưu an toàn).
+                        </p>
+                      </div>
+                    </div>
+                    """.formatted(safePlan, safeOwner, safePlan, remainingText, expiresFormatted, billingUrl);
+
+            helper.setText(html, true);
+            mailSender.send(mimeMessage);
+            logger.info("Đã gửi email HTML nhắc gia hạn gói {} tới: {}", safePlan, toEmail);
+        } catch (Exception e) {
+            logger.warn("Không thể gửi email nhắc gia hạn gói tới {}: {}", toEmail, e.getMessage());
+        }
+    }
+
+    @Async
+    @Override
+    public void sendSubscriptionExpiredToFreeEmail(String toEmail, String ownerName, String expiredPlanDisplayName) {
+        if (toEmail == null || toEmail.isBlank()) {
+            return;
+        }
+        String safeOwner = (ownerName != null && !ownerName.isBlank()) ? ownerName : "Quý khách";
+        String safePlan = (expiredPlanDisplayName != null && !expiredPlanDisplayName.isBlank())
+                ? expiredPlanDisplayName : "Essentials";
+        String billingUrl = getFrontendBillingUrl();
+
+        String subject = "[LegacyVault] Thông báo: Gói " + safePlan + " đã hết hạn — Đã chuyển về gói Miễn phí";
+        String plainText = "Xin chào " + safeOwner + ",\n\n"
+                + "Gói dịch vụ " + safePlan + " của bạn đã kết thúc thời hạn sử dụng. "
+                + "Tài khoản của bạn hiện đã được chuyển về gói Miễn phí (Free).\n\n"
+                + "- Tài sản số, danh bạ và tài liệu mã hóa của bạn vẫn hoạt động bình thường.\n"
+                + "- Các cấu hình Phân bổ di sản (Assignments) và Dead Man's Switch đã tạo vẫn được bảo lưu an toàn ở chế độ Chỉ xem / Tạm dừng.\n\n"
+                + "Bạn có thể đăng ký lại gói Essentials hoặc Yearly Plan bất cứ lúc nào tại:\n"
+                + billingUrl + "\n\n"
+                + "Trân trọng,\n"
+                + "Đội ngũ LegacyVault";
+
+        try {
+            MimeMessage mimeMessage = mailSender.createMimeMessage();
+            if (mimeMessage == null) {
+                SimpleMailMessage message = new SimpleMailMessage();
+                message.setFrom(fromEmail);
+                message.setTo(toEmail);
+                message.setSubject(subject);
+                message.setText(plainText);
+                mailSender.send(message);
+                logger.info("Đã gửi email thông báo hết hạn gói {} về Free tới: {}", safePlan, toEmail);
+                return;
+            }
+
+            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+            helper.setFrom(fromEmail != null ? fromEmail : "noreply@legacyvault.com");
+            helper.setTo(toEmail);
+            helper.setSubject(subject);
+
+            String html = """
+                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #0f172a; color: #f8fafc; border-radius: 12px; overflow: hidden; border: 1px solid #1e293b;">
+                      <div style="background: #334155; padding: 20px 28px; color: #f8fafc;">
+                        <h2 style="margin: 0; font-size: 20px;">LegacyVault — Đã chuyển về gói Miễn phí (Free)</h2>
+                      </div>
+                      <div style="padding: 28px;">
+                        <p style="font-size: 16px; line-height: 1.6; margin-top: 0;">Xin chào <strong>%s</strong>,</p>
+                        <p style="font-size: 15px; line-height: 1.6; color: #cbd5e1;">
+                          Thời hạn sử dụng gói <strong>%s</strong> của bạn đã kết thúc. Hệ thống đã tự động chuyển tài khoản của bạn về gói <strong>Miễn phí (Free)</strong>.
+                        </p>
+                        <ul style="font-size: 14px; line-height: 1.7; color: #cbd5e1; padding-left: 20px;">
+                          <li>Tài sản số, người liên hệ và tài liệu đính kèm mã hóa vẫn sử dụng bình thường.</li>
+                          <li>Các hồ sơ <strong>Assignments</strong> đã thiết lập được bảo lưu nguyên vẹn ở chế độ <em>Chỉ xem</em>.</li>
+                          <li>Bộ đếm <strong>Dead Man's Switch</strong> đã được chuyển sang trạng thái <em>Tạm dừng</em> an toàn.</li>
+                        </ul>
+                        <div style="margin: 28px 0; text-align: center;">
+                          <a href="%s" style="display: inline-block; background: #10b981; color: #0f172a; font-weight: 700; text-decoration: none; padding: 13px 26px; border-radius: 8px; font-size: 15px;">
+                            Kích hoạt lại gói trả phí
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+                    """.formatted(safeOwner, safePlan, billingUrl);
+
+            helper.setText(html, true);
+            mailSender.send(mimeMessage);
+            logger.info("Đã gửi email HTML thông báo hết hạn gói {} về Free tới: {}", safePlan, toEmail);
+        } catch (Exception e) {
+            logger.warn("Không thể gửi email thông báo hết hạn gói tới {}: {}", toEmail, e.getMessage());
+        }
+    }
 }

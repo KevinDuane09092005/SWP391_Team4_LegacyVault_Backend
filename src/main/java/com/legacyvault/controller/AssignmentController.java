@@ -3,6 +3,7 @@ package com.legacyvault.controller;
 import com.legacyvault.dto.AssignmentResponse;
 import com.legacyvault.dto.CreateAssignmentRequest;
 import com.legacyvault.dto.UpdateAssignmentRequest;
+import com.legacyvault.exception.PlanUpgradeRequiredException;
 import com.legacyvault.service.AssignmentService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -32,6 +33,12 @@ public class AssignmentController {
             String ownerId = getAuthenticatedUserId(authentication);
             Map<String, Object> result = assignmentService.validateAssignment(ownerId, request);
             return ResponseEntity.ok(result);
+        } catch (PlanUpgradeRequiredException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "valid", false,
+                    "code", e.getCode(),
+                    "error", e.getMessage()
+            ));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "valid", false,
@@ -56,6 +63,11 @@ public class AssignmentController {
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
                     "message", "Beneficiary assigned successfully",
                     "assignment", assignment
+            ));
+        } catch (PlanUpgradeRequiredException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "code", e.getCode(),
+                    "error", e.getMessage()
             ));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage()));
@@ -102,6 +114,11 @@ public class AssignmentController {
                     "message", "Assignment updated successfully",
                     "assignment", assignment
             ));
+        } catch (PlanUpgradeRequiredException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "code", e.getCode(),
+                    "error", e.getMessage()
+            ));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (RuntimeException e) {
@@ -120,6 +137,11 @@ public class AssignmentController {
             String ownerId = getAuthenticatedUserId(authentication);
             assignmentService.deleteAssignmentByAssetId(ownerId, assetId);
             return ResponseEntity.ok(Map.of("message", "Assignment removed and asset set to unassigned"));
+        } catch (PlanUpgradeRequiredException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "code", e.getCode(),
+                    "error", e.getMessage()
+            ));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (RuntimeException e) {

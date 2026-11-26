@@ -18,7 +18,7 @@ public class PlanCatalogService {
                     new PlanResponse.Price(new BigDecimal("4.99"), new BigDecimal("49.00")),
                     new PlanResponse.Limits(5, 50, 3, 10)),
             new PlanResponse("plus", true, "USD",
-                    new PlanResponse.Price(new BigDecimal("8.99"), new BigDecimal("89.00")),
+                    new PlanResponse.Price(new BigDecimal("8.99"), new BigDecimal("47.00")),
                     new PlanResponse.Limits(20, 250, 10, 25))
     );
 
